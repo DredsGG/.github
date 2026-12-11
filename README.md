@@ -68,7 +68,7 @@ channel mentions (IDs in `inicio/canais.json`).
 |---|---|---|
 | 👋・boas-vindas | 1570481406411407390 | 1570483251565428821 |
 | 📖・como-funciona | 1570481407527227404 | 1570483252848889869 |
-| 🔗・links | 1570481409368395907 | 1570483254077952152 |
+| 🔗・links | 1570481409368395907 | — (2026-12-11: old message deleted, reposted from the account, not by a webhook) |
 
 Secrets in this repo: `DISCORD_WEBHOOK_BOASVINDAS`, `DISCORD_WEBHOOK_COMOFUNCIONA`, `DISCORD_WEBHOOK_LINKS`,
 `DISCORD_WEBHOOK_TESTES`.
