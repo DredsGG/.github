@@ -6,10 +6,9 @@ This policy applies to every public DredsGG repository that does not have its ow
 
 Please do not post the details in a public issue.
 
-1. Open an issue in the affected repository titled **"Security report"**, with no technical details.
-2. I will open a draft GitHub security advisory in that repository and invite you to it, so the details stay private.
+Report it privately on GitHub: open the affected repository, go to the **Security** tab and click **Report a vulnerability**. Only you and I can see the report until a fix is released.
 
-When you send them, include the repository and version, what you found, how to reproduce it step by step, and the impact you see. Do not include other people's data.
+When you report, include the repository and version, what you found, how to reproduce it step by step, and the impact you see. Do not include other people's data.
 
 ## Scope
 
