@@ -53,7 +53,7 @@ Test it: Actions → Discord → Run workflow → modo `teste` (needs the `DISCO
 Webhook URLs are secrets: they live only in each repo's Actions secrets and are never printed in the logs.
 
 > A Release created inside a workflow with the built-in `GITHUB_TOKEN` does not trigger other workflows.
-> Covil creates its Release on tag push that way, so its `discord.yml` also listens to `workflow_run` of "Release".
+> A repo that creates its Release on tag push that way needs its `discord.yml` to also listen to `workflow_run` of "Release".
 
 ## Fixed texts of 🏠 INÍCIO (`inicio.yml`)
 
