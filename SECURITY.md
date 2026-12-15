@@ -1,6 +1,6 @@
 # Security policy / Política de segurança
 
-This policy covers every public repository of DredsGG that has no SECURITY.md of its own (browser extensions such as Salva Stories, Midas, Plateia, Brasa, Sintonia, Maratona, Sobrevida, Ciranda and the PokeIdle Piloto).
+This policy covers every public repository of DredsGG that has no SECURITY.md of its own (browser extensions such as Salva Stories, Midas, Plateia, Brasa, Sintonia, Maratona and Ciranda).
 
 ## Reporting a vulnerability
 
