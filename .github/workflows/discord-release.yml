@@ -42,6 +42,10 @@ jobs:
   card:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One card per repo+tag at a time; a second run waits instead of posting in parallel.
+    concurrency:
+      group: discord-${{ github.repository }}-${{ inputs.modo }}-${{ inputs.tag || github.event.release.tag_name || 'latest' }}
+      cancel-in-progress: false
     steps:
       - name: Build and send the card
         env:
@@ -58,6 +62,8 @@ jobs:
           WH_TESTES: ${{ secrets.webhook_testes }}
         run: |
           set -euo pipefail
+          # Pasted secrets often carry a trailing newline/CR/space
+          WH_PROJETO=$(printf %s "$WH_PROJETO" | tr -d '\r\n '); WH_FEED=$(printf %s "$WH_FEED" | tr -d '\r\n '); WH_TESTES=$(printf %s "$WH_TESTES" | tr -d '\r\n ')
                   gh_api() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/$1"; }
 
           # Which release
@@ -83,9 +89,25 @@ jobs:
           jq -n --slurpfile r release.json \
             --arg nome "$NOME" --arg emoji "$EMOJI" --argjson cor "$COR" \
             --arg repo "$REPO" --arg icon "$ICON" '
+            # Markdown image -> link; #, ##, ### headings -> bold (heading rendering in embeds is unconfirmed).
+            def limpa:
+              gsub("\r"; "")
+              | gsub("!\\[(?<a>[^\\]]*)\\]\\((?<u>[^)]*)\\)"; "[\(.a)](\(.u))")
+              | gsub("(?m)^#{1,3}[ \\t]+(?<t>[^\n]*[^\n \\t])[ \\t]*$"; "**\(.t)**");
+            # Cut at the last newline (else last space) before $n; add a link to the full notes.
+            def corta($n; $url):
+              if length <= $n then .
+              else .[0:$n] as $c
+                | (($c | rindex("\n")) as $a | if $a != null and $a >= ($n / 2) then $a else null end) as $nl
+                | (($c | rindex(" ")) as $a | if $a != null and $a >= ($n / 2) then $a else null end) as $sp
+                | ($nl // $sp // $n) as $i
+                | ($c[0:$i] | gsub("\\s+$"; "")) as $t
+                | (if ([$t | match("```"; "g")] | length) % 2 == 1 then $t + "\n```" else $t end)
+                + "…\n\n[Ler as notas completas](\($url))"
+              end;
             ($r[0]) as $rel
-            | ($rel.body // "" | gsub("\r"; "")) as $b0
-            | (if ($b0 | length) > 1500 then ($b0[0:1500] + "…") else $b0 end) as $b1
+            | ($rel.body // "" | limpa) as $b0
+            | ($b0 | corta(3500; $rel.html_url)) as $b1
             | (if ($b1 | gsub("\\s"; "") == "") then "Versão nova disponível." else $b1 end) as $b2
             | (($rel.name // "") | test("URGENTE"; "i")) as $urg
             | {
@@ -107,25 +129,69 @@ jobs:
               }' > payload.json
           jq 'del(.components)' payload.json > payload-sem-botoes.json
 
-          # POST to a webhook without ever printing its URL (URL goes to curl through stdin).
+          # Webhook URLs never go on a command line or in a log: they reach curl through stdin (-K -).
+          # post: only a 429 is retried. 5xx and timeouts are NOT retried, to avoid a double card.
           post() {
             local hook="$1" query="$2" file="$3" code
             for i in 1 2 3 4 5; do
               code=$(printf 'url = "%s?wait=true%s"\n' "$hook" "$query" \
-                | curl -sS -K - -o resp.json -w '%{http_code}' -H 'Content-Type: application/json' -X POST --data @"$file" || true)
+                | curl -sS --max-time 20 -K - -o resp.json -w '%{http_code}' -H 'Content-Type: application/json' -X POST --data @"$file" 2>/dev/null || true)
               if [ "$code" = "429" ]; then
-                sleep "$(jq -r '.retry_after // 2' resp.json 2>/dev/null || echo 2)"; continue
+                sleep "$(jq -r '[.retry_after // 2, 10] | min' resp.json 2>/dev/null || echo 2)"; continue
               fi
               echo "$code"; return 0
             done
             echo "$code"
           }
+
+          # Expected channel per project (repo name -> channel id; same ids as ids.json in discord-dreds-fonte).
+          CANAL_FEED=1570481412476375142
+          CANAL_TESTES=1570481437508108288
+          case "${REPO#*/}" in
+            midas)         CANAL_PROJETO=1570481415089426444 ;;
+            salva-stories) CANAL_PROJETO=1570481417857798175 ;;
+            plateia)       CANAL_PROJETO=1570481419644305599 ;;
+            maratona)      CANAL_PROJETO=1570481421829537945 ;;
+            sintonia)      CANAL_PROJETO=1570481424874602549 ;;
+            brasa)         CANAL_PROJETO=1570481427076743291 ;;
+            ciranda)       CANAL_PROJETO=1570481430637584554 ;;
+            *)             CANAL_PROJETO="" ;;
+          esac
+
+          # checar: GET the webhook (no ?wait) and compare its channel_id with the expected one.
+          # The response carries the webhook token: keep only channel_id, delete the file right away, never print it.
+          checar() {
+            local label="$1" hook="$2" esperado="$3" code canal
+            if [ -z "$hook" ]; then echo "::error::Secret for $label is empty"; return 1; fi
+            if ! [[ "$hook" =~ ^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]]; then
+              echo "::error::$label: webhook inválido ou trocado (formato da URL)"; return 1
+            fi
+            # GET is idempotent: retry transient failures (429, 5xx, no answer) up to 3 times
+            for i in 1 2 3; do
+              code=$(printf 'url = "%s"\n' "$hook" | curl -sS --max-time 20 -K - -o chk.json -w '%{http_code}' 2>/dev/null || true)
+              case "$code" in 429|5??|000) sleep 2 ;; *) break ;; esac
+            done
+            canal=""
+            if [ "$code" = "200" ]; then canal=$(jq -r '.channel_id // empty' chk.json 2>/dev/null || true); fi
+            rm -f chk.json
+            if [ "$code" != "200" ]; then
+              echo "::error::$label: webhook inválido ou trocado (HTTP $code)"; return 1
+            fi
+            if [ -z "$esperado" ]; then
+              echo "::warning::$label: projeto fora do mapa de canais, posto sem comparar o canal"; return 0
+            fi
+            if [ "$canal" != "$esperado" ]; then
+              echo "::error::$label: webhook inválido ou trocado (HTTP $code, canal diferente do esperado)"; return 1
+            fi
+            echo "$label: webhook ok"
+          }
+
           send() {
             local label="$1" hook="$2" code
-            if [ -z "$hook" ]; then echo "::error::Secret for $label is empty"; return 1; fi
             code=$(post "$hook" "&with_components=true" payload.json)
-            if [ "${code:0:1}" = "4" ]; then
-              echo "$label: $code with buttons ($(jq -r '.message // empty' resp.json 2>/dev/null)), sending without them"
+            # Only a 400 means "the buttons were refused": then resend without them. Anything else is not retried.
+            if [ "$code" = "400" ]; then
+              echo "$label: 400 with buttons ($(jq -r '.message // empty' resp.json 2>/dev/null)), sending without them"
               code=$(post "$hook" "" payload-sem-botoes.json)
             fi
             if [ "${code:0:1}" = "2" ]; then
@@ -135,11 +201,33 @@ jobs:
             fi
           }
 
+          # Warn in the (hidden) testes channel when the card did not go out. Silent, no mentions.
+          avisar() {
+            local falhas="$1" tag run_url code
+            tag=$(jq -r '.tag_name' release.json)
+            run_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
+            jq -n --arg nome "$NOME" --arg tag "$tag" --arg f "$falhas" --arg url "$run_url" \
+              '{content: "⚠️ Card não saiu: \($nome) \($tag) → \($f). Run: \($url)", allowed_mentions: {parse: []}, flags: 4100}' > aviso.json
+            code=$(post "$WH_TESTES" "" aviso.json)
+            if [ "${code:0:1}" = "2" ]; then echo "aviso: enviado ao testes"; else echo "::warning::aviso ao testes não saiu (HTTP $code)"; fi
+          }
+
           rc=0
+          case "$MODO" in normal|teste) ;; *) echo "::error::modo inválido: use normal ou teste"; exit 1 ;; esac
+          FALHAS=""
           if [ "$MODO" = "teste" ]; then
-            send "testes" "$WH_TESTES" || rc=1
+            if checar "testes" "$WH_TESTES" "$CANAL_TESTES"; then
+              send "testes" "$WH_TESTES" || rc=1
+            else
+              rc=1
+            fi
           else
-            send "projeto" "$WH_PROJETO" || rc=1
-            send "feed" "$WH_FEED" || rc=1
+            if checar "projeto" "$WH_PROJETO" "$CANAL_PROJETO"; then send "projeto" "$WH_PROJETO" || FALHAS="$FALHAS projeto"; else FALHAS="$FALHAS projeto"; fi
+            if checar "feed" "$WH_FEED" "$CANAL_FEED"; then send "feed" "$WH_FEED" || FALHAS="$FALHAS feed"; else FALHAS="$FALHAS feed"; fi
+            if [ -n "$FALHAS" ]; then
+              rc=1
+              if checar "testes" "$WH_TESTES" "$CANAL_TESTES"; then avisar "$(echo $FALHAS | sed 's/ /, /g')"; fi
+            fi
           fi
+          rm -f resp.json chk.json aviso.json
           exit $rc
