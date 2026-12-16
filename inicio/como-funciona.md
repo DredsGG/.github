@@ -1,8 +1,10 @@
-**Cada projeto tem o seu canal.** Quando sai versão nova no GitHub, o aviso chega sozinho no canal dele e em {{todas-as-releases}}, com o que mudou e o link para baixar.
+**Cada projeto tem o seu canal.** Lá ficam as versões publicadas no GitHub, com o que mudou e o link para baixar. Todas juntas ficam em {{todas-as-releases}}.
 
-**Quer ser avisado?** Clique com o botão direito no canal do projeto → Configurações de notificação → Todas as mensagens. Pode silenciar o resto.
+**Como instalar ou atualizar:**
+• **Midas** e **Salva Stories**: pela Chrome Web Store, que atualiza sozinha.
+• **Os outros projetos**: pela página de releases do GitHub (link no canal do projeto). Lá tem o zip, ou o instalador no caso da Ciranda, e o passo a passo.
 
-**Como instalar ou atualizar:** o link do aviso leva à página de releases. Lá tem o zip ou o instalador e o passo a passo. Os projetos também avisam sozinhos quando tem versão nova.
+**Para acompanhar um projeto:** clique com o botão direito no canal dele → Configurações de notificação → Todas as mensagens. Dá para silenciar o resto.
 
 **Aviso em vermelho = URGENTE:** correção importante, atualize assim que puder.
 
