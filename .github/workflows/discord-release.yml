@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 5
     # One card per repo+tag at a time; a second run waits instead of posting in parallel.
     concurrency:
-      group: discord-${{ github.repository }}-${{ inputs.tag || github.event.release.tag_name || 'latest' }}
+      group: discord-${{ github.repository }}-${{ inputs.modo }}-${{ inputs.tag || github.event.release.tag_name || 'latest' }}
       cancel-in-progress: false
     steps:
       - name: Build and send the card
@@ -62,6 +62,8 @@ jobs:
           WH_TESTES: ${{ secrets.webhook_testes }}
         run: |
           set -euo pipefail
+          # Pasted secrets often carry a trailing newline/CR/space
+          WH_PROJETO=$(printf %s "$WH_PROJETO" | tr -d '\r\n '); WH_FEED=$(printf %s "$WH_FEED" | tr -d '\r\n '); WH_TESTES=$(printf %s "$WH_TESTES" | tr -d '\r\n ')
                   gh_api() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/$1"; }
 
           # Which release
@@ -96,8 +98,12 @@ jobs:
             def corta($n; $url):
               if length <= $n then .
               else .[0:$n] as $c
-                | (($c | rindex("\n")) // ($c | rindex(" ")) // $n) as $i
-                | ($c[0:$i] | gsub("\\s+$"; "")) + "…\n\n[Ler as notas completas](\($url))"
+                | (($c | rindex("\n")) as $a | if $a != null and $a >= ($n / 2) then $a else null end) as $nl
+                | (($c | rindex(" ")) as $a | if $a != null and $a >= ($n / 2) then $a else null end) as $sp
+                | ($nl // $sp // $n) as $i
+                | ($c[0:$i] | gsub("\\s+$"; "")) as $t
+                | (if ([$t | match("```"; "g")] | length) % 2 == 1 then $t + "\n```" else $t end)
+                + "…\n\n[Ler as notas completas](\($url))"
               end;
             ($r[0]) as $rel
             | ($rel.body // "" | limpa) as $b0
@@ -129,9 +135,9 @@ jobs:
             local hook="$1" query="$2" file="$3" code
             for i in 1 2 3 4 5; do
               code=$(printf 'url = "%s?wait=true%s"\n' "$hook" "$query" \
-                | curl -sS --max-time 20 -K - -o resp.json -w '%{http_code}' -H 'Content-Type: application/json' -X POST --data @"$file" || true)
+                | curl -sS --max-time 20 -K - -o resp.json -w '%{http_code}' -H 'Content-Type: application/json' -X POST --data @"$file" 2>/dev/null || true)
               if [ "$code" = "429" ]; then
-                sleep "$(jq -r '.retry_after // 2' resp.json 2>/dev/null || echo 2)"; continue
+                sleep "$(jq -r '[.retry_after // 2, 10] | min' resp.json 2>/dev/null || echo 2)"; continue
               fi
               echo "$code"; return 0
             done
@@ -157,7 +163,14 @@ jobs:
           checar() {
             local label="$1" hook="$2" esperado="$3" code canal
             if [ -z "$hook" ]; then echo "::error::Secret for $label is empty"; return 1; fi
-            code=$(printf 'url = "%s"\n' "$hook" | curl -sS --max-time 20 -K - -o chk.json -w '%{http_code}' || true)
+            if ! [[ "$hook" =~ ^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]]; then
+              echo "::error::$label: webhook inválido ou trocado (formato da URL)"; return 1
+            fi
+            # GET is idempotent: retry transient failures (429, 5xx, no answer) up to 3 times
+            for i in 1 2 3; do
+              code=$(printf 'url = "%s"\n' "$hook" | curl -sS --max-time 20 -K - -o chk.json -w '%{http_code}' 2>/dev/null || true)
+              case "$code" in 429|5??|000) sleep 2 ;; *) break ;; esac
+            done
             canal=""
             if [ "$code" = "200" ]; then canal=$(jq -r '.channel_id // empty' chk.json 2>/dev/null || true); fi
             rm -f chk.json
@@ -194,12 +207,13 @@ jobs:
             tag=$(jq -r '.tag_name' release.json)
             run_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
             jq -n --arg nome "$NOME" --arg tag "$tag" --arg f "$falhas" --arg url "$run_url" \
-              '{content: "⚠️ Card não saiu: \($nome) \($tag) → \($f). Run: \($url)", allowed_mentions: {parse: []}, flags: 4096}' > aviso.json
+              '{content: "⚠️ Card não saiu: \($nome) \($tag) → \($f). Run: \($url)", allowed_mentions: {parse: []}, flags: 4100}' > aviso.json
             code=$(post "$WH_TESTES" "" aviso.json)
             if [ "${code:0:1}" = "2" ]; then echo "aviso: enviado ao testes"; else echo "::warning::aviso ao testes não saiu (HTTP $code)"; fi
           }
 
           rc=0
+          case "$MODO" in normal|teste) ;; *) echo "::error::modo inválido: use normal ou teste"; exit 1 ;; esac
           FALHAS=""
           if [ "$MODO" = "teste" ]; then
             if checar "testes" "$WH_TESTES" "$CANAL_TESTES"; then
